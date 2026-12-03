@@ -48,7 +48,7 @@ Android Auto app sends it. Vela's car code is a service inside the ordinary app
 - Lights, stop signs, level crossings, speed humps and speed cameras along the route come from the
   phone's navigation controller through `CarBridge`. Plate cameras come from the bundled camera
   set ([chapter 3](03-cameras.md)).
-- The speed limit is read from a downloaded region's routing file ([chapter 8](08-offline.md)).
+- The speed limit (and upcoming free-drive speed limit change on the map-only screen) is read from a downloaded region's routing file ([chapter 8](08-offline.md)).
 
 ## How it is decided
 

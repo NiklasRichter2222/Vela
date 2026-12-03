@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -85,6 +86,14 @@ class CarMapRenderer(
     @Volatile private var targetPuck: LatLng? = null
     @Volatile private var speedMps: Double = 0.0
     @Volatile private var speedLimitKmh: Double? = null
+    @Volatile private var upcomingLimitKmh: Double? = null
+    @Volatile private var upcomingLimitDistM: Double? = null
+    private var limitJob: Job? = null
+    private var lastLimitLoc: LatLng? = null
+    private var lastLimitMs: Long = 0L
+    private var lastWantUpcoming: Boolean = false
+    private var lastLookAheadM: Double = 0.0
+    @Volatile private var lastLimitHitLoc: LatLng? = null
     private val speedRect = RectF()
     private var center: LatLng? = null
     private var zoom = 16.5
@@ -476,12 +485,6 @@ class CarMapRenderer(
                     zoom = 16.5; zoomTarget = 16.5
                     center = here
                 }
-                // Posted speed limit (offline graph's max_speed) while navigating — null off-graph/online.
-                // The graph LocationIndex snap runs OFF the main thread (this collector is on
-                // Main.immediate; a synchronous mmap snap every fix would jank the render loop).
-                speedLimitKmh = if ((navigating() || driveScreen) && app.vela.ui.SpeedDisplay.on.value) // hidden: no lookup either
-                    withContext(Dispatchers.Default) { runCatching { routeEngine?.currentRoadLimit(here.lat, here.lng) }.getOrNull() }
-                else null
                 // The arrow's heading (the ticker eases toward this, so it never snap-rotates):
                 //  1. Moving with a TRUSTWORTHY GPS course → the actual travel direction (what the
                 //     phone nav uses; correct even when off-route). A stationary or low-confidence
@@ -494,6 +497,18 @@ class CarMapRenderer(
                 val trustCourse = courseOk && (!loc.hasBearingAccuracy() || loc.bearingAccuracyDegrees <= 45f)
                 if (trustCourse) { targetHeading = fixCourse!!; courseKnown = true }
                 else if (!courseKnown || speedMps > STOPPED_MPS) routeHeading(here)?.let { targetHeading = it; courseKnown = true }
+                // Posted + upcoming speed limit (offline graph's max_speed) while navigating or on the
+                // map-only landing (null off-graph/online), queried after targetHeading/courseKnown updates.
+                if ((navigating() || driveScreen) && app.vela.ui.SpeedDisplay.on.value) {
+                    updateSpeedLimit(here, nowMs)
+                } else {
+                    limitJob?.cancel()
+                    lastLimitLoc = null
+                    lastLimitHitLoc = null
+                    speedLimitKmh = null
+                    upcomingLimitKmh = null
+                    upcomingLimitDistM = null
+                }
                 if ((previewRoute != null || resultPins.isNotEmpty()) && !navigating()) { requestRender(); return@collect } // a preview or the results own the camera
                 // Auto-recenter a few seconds after the user pans (Google-style: pan to look around, then snap back).
                 if (!following && !overview && android.os.SystemClock.uptimeMillis() - lastPanMs > RECENTER_MS) following = true
@@ -510,6 +525,61 @@ class CarMapRenderer(
             }
         }
         startTicker()
+    }
+
+    private fun freeUpcomingPair(): Pair<Double, Double>? {
+        val k = upcomingLimitKmh ?: return null
+        val d = upcomingLimitDistM ?: return null
+        return k to d
+    }
+
+    private fun updateSpeedLimit(here: LatLng, nowMs: Long) {
+        if (limitJob?.isActive == true) return
+        val lookAheadM = app.vela.ui.SpeedDisplay.upcomingMeters.value.toDouble()
+        val wantUpcoming = app.vela.ui.SpeedDisplay.upcomingOn.value
+        val prefsChanged = wantUpcoming != lastWantUpcoming || (wantUpcoming && lookAheadM != lastLookAheadM)
+        val last = lastLimitLoc
+        if (!prefsChanged && last != null && last.distanceTo(here) < 15.0 && nowMs - lastLimitMs < 2500L) return
+        lastLimitLoc = here
+        lastLimitMs = nowMs
+        lastWantUpcoming = wantUpcoming
+        lastLookAheadM = lookAheadM
+        val ns = navSession.state.value
+        val brg = if (courseKnown) targetHeading else null
+        val route = ns.route
+        val poly = route?.polyline
+        limitJob = scope.launch(Dispatchers.IO) {
+            val effectiveBrg = brg ?: if (ns.navigating && poly != null && poly.size >= 2) {
+                app.vela.core.nav.RouteProjection.bearingAt(
+                    poly,
+                    app.vela.core.nav.RouteProjection.cumulative(poly),
+                    ns.nav.traveledM,
+                )
+            } else null
+            val cur = runCatching { routeEngine?.currentRoadLimit(here.lat, here.lng, effectiveBrg) }.getOrNull()
+            val prevCur = speedLimitKmh
+            val prevHit = lastLimitHitLoc
+            val provisionalCur: Double? = cur ?: if (prevCur != null && prevHit != null && prevHit.distanceTo(here) <= 300.0) prevCur else null
+            val upPair = if (!ns.navigating && provisionalCur != null && wantUpcoming && effectiveBrg != null) {
+                runCatching { routeEngine?.upcomingRoadLimitAhead(here.lat, here.lng, effectiveBrg, lookAheadM, provisionalCur) }.getOrNull()
+            } else null
+            withContext(Dispatchers.Main.immediate) {
+                if (!isActive) return@withContext
+                val resolvedCur: Double? = if (cur != null) {
+                    lastLimitHitLoc = here
+                    cur
+                } else {
+                    val hit = lastLimitHitLoc
+                    if (speedLimitKmh != null && hit != null && hit.distanceTo(here) <= 300.0) speedLimitKmh else null
+                }
+                val finalUp = if (resolvedCur != null) upPair else null
+                val changed = resolvedCur != speedLimitKmh || finalUp?.first != upcomingLimitKmh || finalUp?.second != upcomingLimitDistM
+                speedLimitKmh = resolvedCur
+                upcomingLimitKmh = finalUp?.first
+                upcomingLimitDistM = finalUp?.second
+                if (changed) requestRender()
+            }
+        }
     }
 
     /** Steady loop that eases the displayed puck/bearing toward the GPS targets, so the map glides
@@ -567,6 +637,17 @@ class CarMapRenderer(
         collectJob = null
         tickerJob?.cancel()
         tickerJob = null
+        limitJob?.cancel()
+        limitJob = null
+        lastLimitLoc = null
+        lastLimitMs = 0L
+        lastWantUpcoming = false
+        lastLookAheadM = 0.0
+        lastLimitHitLoc = null
+        speedLimitKmh = null
+        upcomingLimitKmh = null
+        upcomingLimitDistM = null
+        routeEngine?.clearRoadLimitContinuity()
         // Session teardown: release the native snapshotter too (onSurfaceDestroyed may not fire on an
         // abnormal projection end). Safe here because stop() is session-scoped, not per-screen.
         runCatching { snapshotter?.cancel() }
@@ -1298,7 +1379,7 @@ class CarMapRenderer(
                 canvas.drawText(limit.toString(), lx, ly + 14f * k, limitNum)
                 mainLeftEdge = lx - lr
             }
-            val up = if (navigating()) app.vela.car.CarBridge.upcomingSpeedLimit.value else null
+            val up = if (navigating()) app.vela.car.CarBridge.upcomingSpeedLimit.value else freeUpcomingPair()
             if (app.vela.ui.SpeedDisplay.upcomingOn.value && up != null && up.second > 0.0) {
                 val upLimit = (if (imperial) up.first / 1.609344 else up.first).roundToInt()
                 if (upLimit > 0 && upLimit != limit) {
@@ -1357,7 +1438,7 @@ class CarMapRenderer(
         val padX = 18f * k
         // The speed corner: the badge (92), limit sign (up to 84), and optional upcoming sign (~68) with gaps.
         val imperial = app.vela.ui.Units.imperial.value
-        val up = if (navigating()) app.vela.car.CarBridge.upcomingSpeedLimit.value else null
+        val up = if (navigating()) app.vela.car.CarBridge.upcomingSpeedLimit.value else freeUpcomingPair()
         val curLimitDisp = speedLimitKmh?.let { (if (imperial) it / 1.609344 else it).roundToInt() } ?: 0
         val upLimitDisp = up?.first?.let { (if (imperial) it / 1.609344 else it).roundToInt() } ?: 0
         val hasUpcoming = app.vela.ui.SpeedDisplay.on.value &&

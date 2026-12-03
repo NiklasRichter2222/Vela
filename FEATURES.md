@@ -201,7 +201,7 @@ What Vela Maps does today, one line per feature. How each one works is in [SPEC.
 - The route line curves through a turn the way a car does instead of folding at the corner.
 - The route line is drawn down the middle of the map's roads, where Google's own line would sit a
   lane to one side.
-- Your speed and the posted limit. "Show speed and speed limit" hides them, and "Show upcoming speed limit changes" previews the next speed limit and distance ahead on your route (100 m to 1 km).
+- Your speed and the posted limit. "Show speed and speed limit" hides them, and "Show upcoming speed limit changes" previews the next speed limit and distance ahead on your route or current road (100 m to 1 km).
 - Timed limits follow the clock, such as 100 by day and 130 at night on Dutch motorways. Online
   only for now.
 - "Road ahead bar" is a strip with the traffic, lights, stop signs, crossings and cameras still

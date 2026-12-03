@@ -887,7 +887,7 @@ the page fills it after load, and a small stub sits beside it.
 | Navigation > Wake the screen before each turn | `LockScreenNav.wake`, `nav_wake_for_turns`, true | lights the screen as a turn comes near during a drive with the screen off (10.2, Wake for turns) |
 | Navigation > Turn arrows on the route | `TurnArrows.on`, `turn_arrows_on`, true | arrows on the route through the turns ahead during a drive (issue #804) |
 | Navigation > Your speed on the car screen | `CarSpeed.on`, `car_speed_on`, false | the car's speed badge; off, the limit sign alone |
-| Navigation > Show upcoming speed limit changes | `SpeedDisplay.upcomingOn`, `speed_upcoming_on`, false; `SpeedDisplay.upcomingMeters`, `speed_upcoming_m`, 300 | previews the next speed limit change and distance ahead (100 to 1,000 m) along the active route on the phone and car screen |
+| Navigation > Show upcoming speed limit changes | `SpeedDisplay.upcomingOn`, `speed_upcoming_on`, false; `SpeedDisplay.upcomingMeters`, `speed_upcoming_m`, 300 | previews the next speed limit change and distance ahead (100 to 1,000 m) along the active route or the road ahead on the phone and car screen |
 | Navigation > Lane guidance on the car screen | `CarLanes.on`, `car_lanes_on`, true | lanes on the car's turn card and the cluster's step (10.6); the car's settings have the same switch |
 | Map > Where the map opens | `StartView.mode`, `start_view`, `here` | the view the map starts on: `here`, `last`, `home`, `place` or `drive`, which is `here` in driving mode (4.7, Where the map opens and Driving mode) |
 | Map > Names on the map | `MapNames.mode`, `map_names`, `english_latin` | which name a road or place label shows for a Latin-script UI: English then the basemap's romanized name, English then the local name, the local name alone, or local and English (4.10, the label rules); rides `styleKey` |
@@ -1918,6 +1918,17 @@ Android runtime requirements, all set before any OsmAnd class loads:
 - `PlatformUtil.setOsmandRegions(OsmandRegions(false))` and
   `RoutePlannerFrontEnd.CALCULATE_MISSING_MAPS = false`. Otherwise `searchRoute` loads a
   world-regions index from the working directory, which is read-only on Android.
+
+Offline speed-limit snapping and free-drive walk (`ObfRouteEngine`):
+
+- `currentRoadLimit` snaps within `LIMIT_SNAP_M` (25 m) to a drivable road matching travel heading
+  within `SNAP_BEARING_TOL_DEG` (35 degrees), preferring a road connected to the last matched way
+  within `CONTINUITY_SNAP_M` (15 m) so skewed bridges and underpasses do not swap limits; reads the
+  directional `maxspeed` in the travel sense and blanks on `none` or 150 km/h and up.
+- `upcomingRoadLimitAhead` walks connected drivable ways ahead within `lookAheadMeters` (100 to
+  1,000 m) during free drive, stopping at bends over `FREE_DRIVE_MAX_TURN_DEG` (35 degrees) or
+  `FREE_DRIVE_NODE_TURN_DEG` (30 degrees), heading drift over `FREE_DRIVE_MAX_DRIFT_DEG` (45 degrees),
+  or ambiguous forks, requiring 20 m of changed limit.
 
 ### 4.6 The navigation loop
 
@@ -3403,9 +3414,14 @@ ends shows as dropped map frames (33 against 57 fps on a 117 km demo drive from 
   `HiddenWebView.request` stops a page whose request was cancelled or timed out, and logs each
   page asked, answered, given up and destroyed under `VelaWeb`.
 - The streamed speed limit is read, not mounted (`data/StreamedSpeedLimit`): the tile under the
-  car at the archive's deepest zoom, decoded by `core/util/MvtLines`, nearest tagged line within
-  20 m, twelve tiles kept, an empty tile asked again after 60 s. Mounted as an invisible layer,
-  every tile the tilted view covered was requested.
+  car at the archive's deepest zoom, decoded by `core/util/MvtLines`, nearest heading-aligned
+  tagged line within `SNAP_M` (20 m, within `SNAP_BEARING_TOL_DEG` 35 degrees, preferring a line
+  connected to the last match within `CONTINUITY_SNAP_M` 12 m to hold over skewed bridges and
+  underpasses), twelve tiles kept, an empty tile asked again after 60 s. `upcomingLimitAhead` walks
+  connected lines across tile edges during free drive with the same 35/30/45 degree limits and 20 m
+  span minimum. `MapViewModel.onOverlayRoadLimit` holds the last resolved streamed limit across
+  brief untagged gaps up to 150 m while moving or navigating. Mounted as an invisible layer, every
+  tile the tilted view covered was requested.
 - The streamed archive carries `maxspeed:conditional`. `OsmMaxspeed.conditionalKmh` applies its
   time rules at the phone's local time on every lookup: hour ranges, past midnight included,
   optionally after weekdays. The last rule in force wins. Weather, weight, date ranges and a rule
@@ -3687,12 +3703,14 @@ since a cluster's centroid sits in the junction's middle. The corridor fetch is 
     the new limit gets nothing. The warning is the card for 6 s, the voice when "Say it out loud"
     is on (a chime in Alerts only), a car toast, and a `K` note in the trip file. A recorded-trip
     replay reads nothing.
-  - Upcoming speed limit preview (`SpeedDisplay.upcomingOn`, off by default, routed navigation
-    only): shares `Route.limitSpans` and `NavController`'s chunked `LimitDrops.sample` pipeline.
-    `LimitDrops.nextChange` finds the first span starting within `SpeedDisplay.upcomingMeters`
-    (100 to 1,000 m, default 300 m) whose limit differs from the current limit (ignoring spans
-    under `MIN_HOLD_M` and bridging gaps up to `GAP_BRIDGE_M`), shown beside the main limit sign
-    on the phone and via `CarBridge.upcomingSpeedLimit` on the car screen.
+  - Upcoming speed limit preview (`SpeedDisplay.upcomingOn`, off by default): during routed
+    navigation, shares `Route.limitSpans` and `NavController`'s chunked `LimitDrops.sample`
+    pipeline; `LimitDrops.nextChange` finds the first span starting within
+    `SpeedDisplay.upcomingMeters` (100 to 1,000 m, default 300 m) whose limit differs from the
+    current limit (ignoring spans under `MIN_HOLD_M` and bridging gaps up to `GAP_BRIDGE_M`), shown
+    beside the main limit sign on the phone and via `CarBridge.upcomingSpeedLimit` on the car
+    screen. During free drive, `ObfRouteEngine.upcomingRoadLimitAhead` (offline) and
+    `StreamedSpeedLimit.upcomingLimitAhead` (online) walk connected road geometry ahead instead.
 - The voice has three modes (issue 735), one state shared by Settings > Voice > Spoken
   directions and the drive's speaker button, which opens the three with the current one filled
   and steps On, Alerts only, Off, On on a long press
@@ -7978,7 +7996,8 @@ The map:
   `LIGHT_TALL` (1.4) times that tall.
 - The speed badge and the limit sign draw during a drive and on the map-only landing
   (`setDriveScreen`), with `SpeedDisplay` on, along with the upcoming limit change when
-  `SpeedDisplay.upcomingOn` is on during a drive. They scale with the screen (issue #817): the
+  `SpeedDisplay.upcomingOn` is on (from `CarBridge.upcomingSpeedLimit` during a drive, and
+  `ObfRouteEngine.upcomingRoadLimitAhead` on the map-only landing). They scale with the screen (issue #817): the
   badge's radius is a 18th of the shorter side, 22 to 46 px, and the text, the sign and its
   strokes follow by the same factor, so on an 800 by 480 unit they are three fifths of the old
   fixed size and at 828 px and up the old size.

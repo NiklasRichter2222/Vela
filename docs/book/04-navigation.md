@@ -672,13 +672,14 @@ recording was off then or the file is gone, it starts one.
 
 ### The speed-limit badge and the speeding alert
 
-With a downloaded region, the fix is snapped to the nearest road within `LIMIT_SNAP_M = 25` and
-its forward `maxspeed` is read. No limit, and anything 150 km/h or over, shows blank. The lookup
+With a downloaded region, the fix is snapped to the nearest heading-aligned road, preferring a
+road connected to the previous match so an overpass does not swap to a road below, and its
+directional `maxspeed` is read. No limit, and anything 150 km/h or over, shows blank. The lookup
 reruns after 18 m of travel, off the main thread. An untagged stretch keeps the last limit for
 `SPEED_LIMIT_FORGET_M = 300`, so the badge does not flicker between tagged segments and does not
 carry a 45 onto the side street you turned onto. Where the region has no limit, or there is no
-region, the badge reads the hosted tiles: the nearest tagged road within 20 m, from the one tile
-the car is in.
+region, the badge reads the hosted tiles from the one tile the car is in, with the same
+heading-aligned and connected-road snapping.
 
 The hosted tiles also carry timed limits (`maxspeed:conditional`). Most Dutch motorways are
 tagged `maxspeed=100` with `130 @ (19:00-06:00)`: 100 km/h by day, 130 in the evening and at
@@ -715,10 +716,12 @@ A drop is measured from the highest limit in the 500 m before it, so a limit tha
 to 70 to 50 over a few hundred meters is one drop of 50.
 
 "Show upcoming speed limit changes" (under Settings > Navigation > "Show speed and speed limit",
-off by default) reuses the same route limits (`LimitDrops.nextChange`) to show the next limit
-change (up or down) and its distance beside the speed-limit sign within a configurable look-ahead
-distance (100 m to 1 km, default 300 m) on the phone and car screen.
-[SPEC section 4.6](../../SPEC.md#46-the-navigation-loop) holds the constants and rules.
+off by default) reuses the route limits (`LimitDrops.nextChange`) during navigation, and walks
+connected road geometry ahead during free drive (`ObfRouteEngine` offline, `StreamedSpeedLimit`
+online, stopping at sharp bends or ambiguous forks) to show the next limit change (up or down) and
+its distance beside the speed-limit sign within a configurable look-ahead distance (100 m to 1 km,
+default 300 m) on the phone and car screen.
+[SPEC sections 4.5 and 4.6](../../SPEC.md#4-routing-and-navigation) hold the constants and rules.
 
 The voice has three settings: on, alerts only, and off. The speaker button during a drive opens
 the three with the current one filled, and Settings > Voice > Spoken directions holds the same

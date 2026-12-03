@@ -189,8 +189,9 @@ installed `.obf` files.
   `MEMORY_MB` (256) and fails somewhere between 60 and 150 km on a dense network.
 - One route, no alternates, no traffic. The arrival time is free-flow.
 
-The same files answer the posted speed limit under the puck (`currentRoadLimit`), from the
-nearest road within `LIMIT_SNAP_M` (25 m). A derestricted or untagged road reads as blank.
+The same files answer the posted speed limit under the puck (`currentRoadLimit`) and upcoming
+free-drive limit changes (`upcomingRoadLimitAhead`) from heading-aligned, connected drivable roads
+within `LIMIT_SNAP_M` (25 m). A derestricted or untagged road reads as blank.
 
 ### Searching with no signal
 

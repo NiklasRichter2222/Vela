@@ -2572,14 +2572,18 @@ fun VelaMapView(
     }
     val latestFix = rememberUpdatedState(myLocation)
     val latestMs = rememberUpdatedState(maxspeedOverlays)
+    val latestBrg = rememberUpdatedState(myBearing)
+    val latestSpd = rememberUpdatedState(mySpeed)
+    val latestNav = rememberUpdatedState(navMode)
     LaunchedEffect(speedOverlayOn) {
         if (!speedOverlayOn) { onRoadLimitKmh(null); return@LaunchedEffect }
         while (true) {
             val fix = latestFix.value
             val uris = latestMs.value
+            val brg = latestBrg.value?.toDouble()?.takeIf { latestNav.value || (latestSpd.value ?: 0f) >= 1.5f }
             if (fix != null && uris.isNotEmpty()) {
                 val kmh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { app.vela.data.StreamedSpeedLimit.limitAt(uris, fix.lat, fix.lng) }.getOrNull()
+                    runCatching { app.vela.data.StreamedSpeedLimit.limitAt(uris, fix.lat, fix.lng, brg) }.getOrNull()
                 }
                 onRoadLimitKmh(kmh)
             }

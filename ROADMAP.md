@@ -323,10 +323,11 @@ off the list when it has been.
   and the arrow went round them. Not yet seen on a real drive: the puck through a tight turn, a
   corner hold on the curve, and a jog across a median.
 
-- Upcoming speed-limit change preview during routed navigation (`SpeedDisplay.upcomingOn`,
-  `LimitDrops.nextChange`, `CarBridge.upcomingSpeedLimit`; SPEC 4.7, 10.6): unit-tested only.
-  Not yet driven on a road or head unit to verify the badge layout and car road-name pill
-  clearance.
+- Upcoming speed-limit change preview (`SpeedDisplay.upcomingOn`), heading-aligned limit snapping,
+  and free-drive road walk (`LimitDrops.nextChange`, `ObfRouteEngine.upcomingRoadLimitAhead`,
+  `StreamedSpeedLimit.upcomingLimitAhead`, `CarMapRenderer`; SPEC 4.5, 4.6, 10.6): unit-tested only.
+  Not yet driven on a road or head unit to verify the badge layout, car road-name pill clearance,
+  and free-drive fork/bend look-ahead.
 
 - Toll prices from the toll file (#954, from #965; SPEC 4.3): on the API 26 emulator a Vaughan to
   Markham drive showed "Toll about $8.94 + $5.30 fee" and "$10.00 + $5.30 fee" on its two 407
